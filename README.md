@@ -47,6 +47,8 @@ Settings save to `config/overhead/settings.ini` in your Ashita folder.
 
 **Player icons.** The icons the game shows beside player names (seeking party, away, linkshell, bazaar, and others) were detached from the name, so the name stays centered under the cursor. By default, the linkshell and bazaar icons sit on the name's top-left and bottom-left corners, with an option to put restore the games default handling of the icons.
 
+**Master level stars.** *Hide master level stars* (Names tab, Player icons) removes the row of stars the game draws above players with master levels. It works whether or not names are restyled; turning it off or unloading Overhead brings them back.
+
 **Target helpers**, all off by default:
 - **Enlarge far-away target** makes your target's name bigger when it's far away.
 - **Hide the game's target window** hides the target box without needing another addon.  This also hides the target cursor, but Overhead replaces it.

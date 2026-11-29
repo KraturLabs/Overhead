@@ -13,6 +13,7 @@ struct Addresses {
     std::uint32_t submit=0,cursorCall=0,menuDraw=0,cursorTail=0;
     std::uint32_t playerIndex=0,entities=0,targets=0,modal=0,config=0;
     std::uint32_t expansionBase=0,expansionCount=0,font=0,graphics=0,targetWindow=0;
+    std::uint32_t starCall=0; // Optional: 0 leaves the master level stars untouched.
 };
 inline bool Matches(const unsigned char* data,const Pattern& p) noexcept {
     for(unsigned i=0;i<p.size;++i)if(p.mask[i]&&data[i]!=p.bytes[i])return false;
@@ -63,6 +64,16 @@ inline bool Discover(const unsigned char* image,unsigned size,std::uint32_t base
     };
     if(!calls(found.cursorCall,found.menuDraw)||!calls(found.nameCaller-5,r[0])
         ||!calls(found.damageCaller-5,r[4]))return false;
+    // The star row (a second label above the name) has its own wrapper right after the name
+    // caller: the same gate as routine 1, one call, then add esp,0xC; ret 0xC.
+    // Its call can be skipped without unbalancing the stack. Not required for names.
+    const unsigned star=r[1]+0x30;
+    static constexpr unsigned char StarTail[6]={0x83,0xC4,0x0C,0xC2,0x0C,0x00};
+    if(star+0x24<=size&&!std::memcmp(image+star,image+r[1],8)&&!std::memcmp(image+star+0x1E,StarTail,6)){
+        std::int32_t displacement;std::memcpy(&displacement,image+star+0x1A,4);
+        const auto target=static_cast<std::int64_t>(star)+0x1E+displacement;
+        if(image[star+0x19]==0xE8&&target>0&&target<size)found.starCall=star+0x19;
+    }
     result=found;return true;
 }
 }

@@ -75,6 +75,12 @@ unsigned char CursorOriginal[5]{};
 unsigned char cursorPatch[5]{};
 bool cursorHooked=false,cursorAttempted=false,cursorReady=false;
 std::atomic<bool> keepCursor{false},hideTarget{false};
+// Master level stars: the star row's only call is swapped for a 5-byte nop while hidden.
+std::uint32_t StarRva=0;
+constexpr unsigned char StarNop[5]={0x0F,0x1F,0x44,0x00,0x00};
+unsigned char StarOriginal[5]{};
+bool starsHidden=false,starsFault=false;
+std::atomic<bool> hideStars{false};
 // The target window's menu holds its visibility: +0x69 frame, +0x6A draw callback.
 // While hiding, (0,0) is our own state; prior is what the game or another addon left.
 struct HiddenTarget { std::uintptr_t menu=0; unsigned char prior[2]{}; } hiddenTarget;
@@ -192,7 +198,7 @@ std::atomic<unsigned> traitZone{0}; // Initial SDK zone, then zone-transition pa
 TraitTexture traitTexture;
 HRESULT traitTextureResult=S_OK;
 void PublishVisuals(const Options& options) noexcept {
-    keepCursor=options.keepCursor;hideTarget=options.hideTarget;
+    keepCursor=options.keepCursor;hideTarget=options.hideTarget;hideStars=options.hideStars;
     customArrow=options.customArrow;arrowSize=options.arrowSize;arrowGlide=options.arrowGlide;arrowGlideMs=options.arrowGlideMs;
     autoCheck=options.autoCheck;debuffSize=options.debuffSize;
     for(unsigned row=0;row<RowCount;++row){rowFeatures[row]=options.rows[row];rowFront[row]=options.front[row];}
@@ -1347,7 +1353,7 @@ public:
             options_=LoadOptions(settingsPath_);
         else {settingsPath_[0]=0;saveFailed_=true;}
         strcpy_s(fontFamily_,options_.fontFamily);fontOutline_=static_cast<int>(options_.fontOutline);fontItalic_=options_.fontItalic;fontSoften_=static_cast<int>(options_.fontSoften);
-        cursorAttempted=false;cursorReady=false;cursorDraws=0;cursorClearance[0]={};cursorClearance[1]={};
+        cursorAttempted=false;cursorReady=false;cursorDraws=0;cursorClearance[0]={};cursorClearance[1]={};starsFault=false;
         damageFault.store(false);nameFault.store(false);damageRetry_=false;
         PublishVisuals(options_);damageHookAttempted=false;
         damageAdjusted.store(0);damageRejected.store(0);
@@ -1370,6 +1376,8 @@ public:
             detached=false;Problem("unload outside rendering thread");
         }else{
             if(cursorHooked){if(ExchangeSite(cursorPatch,CursorOriginal,CursorRva,5))cursorHooked=false;else detached=false;}
+            // The nop never enters this module, so a failed restore does not retain the DLL.
+            if(starsHidden&&ExchangeSite(StarNop,StarOriginal,StarRva,5))starsHidden=false;
             if(hooked){if(ExchangeSite(patch,Original))hooked=false;else detached=false;}
             if(damageHooked){if(ExchangeSite(damagePatch,DamageOriginal,DamageRva))damageHooked=false;else detached=false;}
         }
@@ -1628,8 +1636,12 @@ public:
                 gui->TextWrapped("The custom arrow stopped after a drawing problem, so the game's arrow is back. Turn it off and on to retry; /overhead status has details.");
             else if(options_.customArrow&&FAILED(arrowTextureResult))
                 gui->TextWrapped("The custom arrow's artwork couldn't load; reload the plugin to try again.");
-            if(restyled){
             gui->SeparatorText("Player icons");
+            if(gui->Checkbox("Hide master level stars",&options_.hideStars)){starsFault=false;changed=true;}
+            tip("Hides the row of stars the game shows above the names of players with master levels. Works whether or not names are restyled.");
+            if(options_.hideStars&&(!StarRva||starsFault))
+                gui->TextWrapped("The stars can't be hidden right now; another plugin may be handling them.");
+            if(restyled){
             changed=gui->Checkbox("Show player status icons",&options_.showStatusIcons)||changed;
             tip("The icons the game shows beside player names (linkshell, bazaar, seeking party, away and others), kept just left of the name so the name stays centered.");
             gui->BeginDisabled(!options_.showStatusIcons);
@@ -1832,6 +1844,11 @@ public:
             cursorAttempted=true;
             if(!InstallCursor()){cursorReady=false;keepCursor=false;customArrow=false;if(core_)core_->GetChatManager()->Writef(207,false,"[Overhead] Cursor unavailable: %s",cursorProblem);}
         }
+        // Another plugin owning the site stops further attempts (one chat line).
+        if(StarRva&&!starsFault&&hideStars.load()!=starsHidden){
+            if(starsHidden?ExchangeSite(StarNop,StarOriginal,StarRva,5):ExchangeSite(StarOriginal,StarNop,StarRva,5))starsHidden=!starsHidden;
+            else{starsFault=true;if(core_)core_->GetChatManager()->Writef(207,false,"[Overhead] Master level stars unavailable: %s",lastProblem);}
+        }
         if(saveFailed_)Save();
         if(damageHooked&&!damageFault.load()&&!OwnsDamageHook()){
             damageEnabled.store(false);damageFault.store(true);damageRetry_=false;
@@ -1888,6 +1905,7 @@ void ConfigureNative(std::uintptr_t base) {
     clientBase=base;
     HookRva=native.nameHook;DamageRva=native.damageHook;CursorRva=native.cursorCall;SubmitRva=native.submit;
     ReadBytes(base+CursorRva,CursorOriginal,5);
+    StarRva=native.starCall;if(StarRva&&!ReadBytes(base+StarRva,StarOriginal,5))StarRva=0;
     const auto nameGateAddress=reinterpret_cast<std::uintptr_t>(&NameplateGate);
     const auto damageGateAddress=reinterpret_cast<std::uintptr_t>(&DamageGate);
     const auto cursorGateAddress=reinterpret_cast<std::uintptr_t>(&CursorMenuGate);
